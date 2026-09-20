@@ -14,12 +14,11 @@ pub struct SampBcrypt {
     pub hash_receiver: Option<Receiver<HashParams>>,
     pub verify_sender: Option<Sender<VerifyParams>>,
     pub verify_receiver: Option<Receiver<VerifyParams>>,
-    pub amx_list: Vec<AmxIdent>,
 }
 
 impl SampPlugin for SampBcrypt {
     fn on_load(&mut self) {
-        info!("Version: 0.4.1");
+        info!("Version: 0.4.2");
         let (verify_sender, verify_receiver) = channel();
         self.verify_sender = Some(verify_sender);
         self.verify_receiver = Some(verify_receiver);
@@ -29,102 +28,86 @@ impl SampPlugin for SampBcrypt {
         self.hash_receiver = Some(hash_receiver);
     }
 
-    fn on_amx_load(&mut self, amx: &Amx) {
-        self.amx_list.push(amx.ident());
-    }
-
-    fn on_amx_unload(&mut self, amx: &Amx) {
-        let raw = amx.ident();
-        let index = self.amx_list.iter().position(|x| *x == raw).unwrap();
-        self.amx_list.remove(index);
-    }
-
     fn process_tick(&mut self) {
-        for (playerid, callback, hashed, optional_args) in
+        for (ident, playerid, callback, hashed, optional_args) in
             self.hash_receiver.as_ref().unwrap().try_iter()
         {
-            let mut executed = false;
-            self.hashes.push_front(hashed);
-
-            for amx in &self.amx_list {
-                if let Some(amx) = samp::amx::get(*amx) {
-                    let allocator = amx.allocator();
-
-                    for param in optional_args.iter().rev() {
-                        match param {
-                            ArgumentTypes::Primitive(x) => {
-                                if amx.push(x).is_err() {
-                                    error!("*Cannot execute callback {:?}", callback);
-                                }
-                            }
-                            ArgumentTypes::String(data) => {
-                                let buf = allocator.allot_buffer(data.len() + 1).unwrap();
-                                let amx_str = unsafe { AmxString::new(buf, data) };
-                                if amx.push(amx_str).is_err() {
-                                    error!("*Cannot execute callback {:?}", callback);
-                                }
-                            }
-                        }
-                    }
-                    if amx.push(playerid).is_err() {
-                        error!("*Cannot execute callback {:?}", callback);
-                    }
-                    if let Ok(index) = amx.find_public(&callback) {
-                        if amx.exec(index).is_ok() {
-                            executed = true;
-                            break;
-                        }
-                    }
-                }
-            }
-            if !executed {
-                error!("*Cannot execute callback {:?}", callback);
+            if let Some(amx) = caller(ident, &callback) {
+                self.hashes.push_front(hashed);
+                execute(amx, &callback, &optional_args, &[playerid]);
             }
         }
 
-        for (playerid, callback, success, optional_args) in
+        for (ident, playerid, callback, success, optional_args) in
             self.verify_receiver.as_ref().unwrap().try_iter()
         {
-            let mut executed = false;
-            for amx in &self.amx_list {
-                if let Some(amx) = samp::amx::get(*amx) {
-                    let allocator = amx.allocator();
-
-                    for param in optional_args.iter().rev() {
-                        match param {
-                            ArgumentTypes::Primitive(x) => {
-                                if amx.push(x).is_err() {
-                                    error!("*Cannot execute callback {:?}", callback);
-                                }
-                            }
-                            ArgumentTypes::String(data) => {
-                                let buf = allocator.allot_buffer(data.len() + 1).unwrap();
-                                let amx_str = unsafe { AmxString::new(buf, data) };
-                                if amx.push(amx_str).is_err() {
-                                    error!("*Cannot execute callback {:?}", callback);
-                                }
-                            }
-                        }
-                    }
-                    if amx.push(success).is_err() {
-                        error!("*Cannot execute callback {:?}", callback);
-                    }
-                    if amx.push(playerid).is_err() {
-                        error!("*Cannot execute callback {:?}", callback);
-                    }
-                    if let Ok(index) = amx.find_public(&callback) {
-                        if amx.exec(index).is_ok() {
-                            executed = true;
-                            break;
-                        }
-                    }
-                }
-            }
-            if !executed {
-                error!("*Cannot execute callback {:?}", callback);
+            if let Some(amx) = caller(ident, &callback) {
+                execute(amx, &callback, &optional_args, &[success as i32, playerid]);
             }
         }
 
         self.hashes.clear();
+    }
+}
+
+// The callback runs in the AMX that called the native, nowhere else.
+//
+// Iterating over every loaded AMX and taking the first one where find_public
+// and exec succeed (what this did before) breaks with sampgdk-based plugins
+// such as the streamer: sampgdk hooks amx_FindPublic on the gamemode AMX and
+// returns a fake index for *any* unknown public, and its amx_Exec hook then
+// swallows the call. If the gamemode ended up before the calling filterscript
+// in the list - which is exactly what happens after `reloadfs`, since the
+// script is re-added at the end - the callback silently went nowhere.
+//
+// The lookup happens at delivery time, so a script unloaded while the job was
+// still running just gets its result dropped.
+fn caller<'a>(ident: AmxIdent, callback: &str) -> Option<&'a Amx> {
+    let amx = samp::amx::get(ident);
+    if amx.is_none() {
+        error!(
+            "*Cannot execute callback {:?}: the script that called the native is unloaded",
+            callback
+        );
+    }
+    amx
+}
+
+// Resolve the public before pushing anything, so a missing callback doesn't
+// leave arguments behind on the AMX stack.
+fn execute(amx: &Amx, callback: &str, optional_args: &[ArgumentTypes], trailing: &[i32]) {
+    let index = match amx.find_public(callback) {
+        Ok(index) => index,
+        Err(err) => {
+            error!("*Cannot execute callback {:?}: {}", callback, err);
+            return;
+        }
+    };
+
+    let allocator = amx.allocator();
+
+    for param in optional_args.iter().rev() {
+        let pushed = match param {
+            ArgumentTypes::Primitive(x) => amx.push(x),
+            ArgumentTypes::String(data) => match allocator.allot_buffer(data.len() + 1) {
+                Ok(buf) => amx.push(unsafe { AmxString::new(buf, data) }),
+                Err(err) => Err(err),
+            },
+        };
+        if let Err(err) = pushed {
+            error!("*Cannot execute callback {:?}: {}", callback, err);
+            return;
+        }
+    }
+
+    for value in trailing {
+        if let Err(err) = amx.push(*value) {
+            error!("*Cannot execute callback {:?}: {}", callback, err);
+            return;
+        }
+    }
+
+    if let Err(err) = amx.exec(index) {
+        error!("*Cannot execute callback {:?}: {}", callback, err);
     }
 }

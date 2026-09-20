@@ -1,15 +1,17 @@
 use bcrypt::{hash, verify};
 use log::error;
+use samp::amx::AmxIdent;
 use std::sync::mpsc::Sender;
 #[derive(Debug)]
 pub enum ArgumentTypes {
     Primitive(i32),
     String(Vec<u8>),
 }
-pub type VerifyParams = (i32, String, bool, Vec<ArgumentTypes>);
-pub type HashParams = (i32, String, String, Vec<ArgumentTypes>);
+pub type VerifyParams = (AmxIdent, i32, String, bool, Vec<ArgumentTypes>);
+pub type HashParams = (AmxIdent, i32, String, String, Vec<ArgumentTypes>);
 pub fn hash_verify(
     verify_sender: Option<Sender<VerifyParams>>,
+    amx: AmxIdent,
     playerid: i32,
     input: String,
     hash: String,
@@ -18,11 +20,13 @@ pub fn hash_verify(
 ) {
     match verify(&input, &hash) {
         Ok(success) => {
-            let _ =
-                verify_sender
-                    .as_ref()
-                    .unwrap()
-                    .send((playerid, callback, success, optional_args));
+            let _ = verify_sender.as_ref().unwrap().send((
+                amx,
+                playerid,
+                callback,
+                success,
+                optional_args,
+            ));
         }
         Err(err) => {
             error!("{} => {:?}", callback, err);
@@ -32,6 +36,7 @@ pub fn hash_verify(
 
 pub fn hash_start(
     hash_sender: Option<Sender<HashParams>>,
+    amx: AmxIdent,
     playerid: i32,
     input: String,
     callback: String,
@@ -40,10 +45,13 @@ pub fn hash_start(
 ) {
     match hash(&input, cost) {
         Ok(hashed) => {
-            let _ = hash_sender
-                .as_ref()
-                .unwrap()
-                .send((playerid, callback, hashed, optional_args));
+            let _ = hash_sender.as_ref().unwrap().send((
+                amx,
+                playerid,
+                callback,
+                hashed,
+                optional_args,
+            ));
         }
         Err(err) => {
             error!("{} => {:?}", callback, err);
