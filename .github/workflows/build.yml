@@ -21,40 +21,49 @@ jobs:
         build: [linux, windows]
         include:
           - build: linux
-            os: ubuntu-20.04
+            os: ubuntu-latest
             rust: stable-i686
           - build: windows
             os: windows-latest
             rust: stable-i686
 
     steps:
-    - uses: actions/checkout@v1
+    - uses: actions/checkout@v4
 
-    - name: Install gcc-multilib
+    - name: Build (Linux in ubuntu:20.04 container)
+      if: matrix.build == 'linux'
       run: |
-        sudo apt update
-        sudo apt install gcc-multilib -y
-      if: matrix.os == 'ubuntu-20.04'
+        docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace ubuntu:20.04 bash -euo pipefail -c '
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends curl ca-certificates gcc-multilib git
+          curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --target i686-unknown-linux-gnu --profile minimal
+          source "$HOME/.cargo/env"
+          cargo build --verbose --release --target i686-unknown-linux-gnu
+          chmod -R a+rX target/i686-unknown-linux-gnu/release
+        '
 
     - name: Install Rust (rustup)
+      if: matrix.build == 'windows'
       run: rustup update ${{ matrix.rust }} --no-self-update && rustup default ${{ matrix.rust }}
       shell: bash
 
-    - name: Build
+    - name: Build (Windows)
+      if: matrix.build == 'windows'
       run: cargo build --verbose --release
 
     - name: Create artifact directory
       run: mkdir artifacts
 
     - name: Create archive for Linux
-      run: 7z a -ttar -so -an ./target/release/lib${{ env.RELEASE_BIN }}.so ${{ env.RELEASE_ADDS }} | 7z a -si ./artifacts/${{ env.RELEASE_BIN }}-linux-x86.tar.gz
-      if: matrix.os == 'ubuntu-20.04'
+      run: 7z a -ttar -so -an ./target/i686-unknown-linux-gnu/release/lib${{ env.RELEASE_BIN }}.so ${{ env.RELEASE_ADDS }} | 7z a -si ./artifacts/${{ env.RELEASE_BIN }}-linux-x86.tar.gz
+      if: matrix.build == 'linux'
 
     - name: Create archive for Windows
       run: 7z a -tzip ./artifacts/${{ env.RELEASE_BIN }}-windows-x86.zip ./target/release/${{ env.RELEASE_BIN }}.dll ${{ env.RELEASE_ADDS }}
-      if: matrix.os == 'windows-latest'
+      if: matrix.build == 'windows'
 
-    - uses: actions/upload-artifact@v1
+    - uses: actions/upload-artifact@v4
       name: Upload archive
       with:
         name: ${{ runner.os }}
