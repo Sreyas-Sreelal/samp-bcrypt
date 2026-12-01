@@ -3,12 +3,13 @@ name: Build
 on:
   push:
     branches: [ master ]
+    tags:
+      - '[0-9]*.[0-9]*.[0-9]*'
   pull_request:
     branches: [ master ]
 
 env:
   RELEASE_BIN: samp_bcrypt
-  RELEASE_ADDS: README.md LICENSE
 
 jobs:
   build-linux:
@@ -32,14 +33,16 @@ jobs:
 
     - name: Create archive
       run: |
-        mkdir -p artifacts
-        7z a -ttar -so -an ./target/i686-unknown-linux-gnu/release/lib${{ env.RELEASE_BIN }}.so ${{ env.RELEASE_ADDS }} | 7z a -si ./artifacts/${{ env.RELEASE_BIN }}-linux-x86.tar.gz
+        mkdir -p artifacts stage/includes stage/plugins
+        cp include/samp_bcrypt.inc stage/includes/
+        cp target/i686-unknown-linux-gnu/release/lib${{ env.RELEASE_BIN }}.so stage/plugins/${{ env.RELEASE_BIN }}.so
+        (cd stage && 7z a -tzip ../artifacts/samp-bcrypt-linux-x86.zip includes plugins)
 
     - uses: actions/upload-artifact@v4
       name: Upload archive
       with:
-        name: Linux
-        path: artifacts/
+        name: samp-bcrypt-linux-x86
+        path: artifacts/samp-bcrypt-linux-x86.zip
 
   build-windows:
     name: Build release (Windows x86)
@@ -59,12 +62,38 @@ jobs:
 
     - name: Create archive
       run: |
-        mkdir -p artifacts
-        7z a -tzip ./artifacts/${{ env.RELEASE_BIN }}-windows-x86.zip ./target/i686-pc-windows-msvc/release/${{ env.RELEASE_BIN }}.dll ${{ env.RELEASE_ADDS }}
+        mkdir -p artifacts stage/includes stage/plugins
+        cp include/samp_bcrypt.inc stage/includes/
+        cp target/i686-pc-windows-msvc/release/${{ env.RELEASE_BIN }}.dll stage/plugins/${{ env.RELEASE_BIN }}.dll
+        (cd stage && 7z a -tzip ../artifacts/samp-bcrypt-windows-x86.zip includes plugins)
       shell: bash
 
     - uses: actions/upload-artifact@v4
       name: Upload archive
       with:
-        name: Windows
-        path: artifacts/
+        name: samp-bcrypt-windows-x86
+        path: artifacts/samp-bcrypt-windows-x86.zip
+
+  release:
+    name: Create GitHub Release
+    needs: [ build-linux, build-windows ]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+    - name: Download release archives
+      uses: actions/download-artifact@v4
+      with:
+        pattern: samp-bcrypt-*
+        path: artifacts
+        merge-multiple: true
+
+    - name: Publish GitHub Release
+      uses: softprops/action-gh-release@v2
+      with:
+        files: artifacts/*.zip
+        generate_release_notes: true
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
