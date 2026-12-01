@@ -57,8 +57,17 @@ impl super::SampBcrypt {
             }
         }
 
+        let ident = amx.ident();
         self.pool.execute(move || {
-            hash_start(sender, playerid, input, callback, cost, optional_args);
+            hash_start(
+                sender,
+                ident,
+                playerid,
+                input,
+                callback,
+                cost,
+                optional_args,
+            );
         });
 
         Ok(true)
@@ -136,8 +145,17 @@ impl super::SampBcrypt {
             }
         }
 
+        let ident = amx.ident();
         self.pool.execute(move || {
-            hash_verify(sender, playerid, input, hash, callback, optional_args);
+            hash_verify(
+                sender,
+                ident,
+                playerid,
+                input,
+                hash,
+                callback,
+                optional_args,
+            );
         });
 
         Ok(true)

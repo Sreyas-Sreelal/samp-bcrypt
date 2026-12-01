@@ -29,7 +29,6 @@ initialize_plugin!(
         SampBcrypt {
             hashes: LinkedList::new(),
             pool: ThreadPool::new(3),
-            amx_list:Vec::new(),
             hash_receiver:None,
             hash_sender:None,
             verify_receiver:None,
