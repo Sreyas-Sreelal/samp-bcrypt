@@ -1,4 +1,3 @@
-
 name: Build
 
 on:
@@ -12,26 +11,14 @@ env:
   RELEASE_ADDS: README.md LICENSE
 
 jobs:
-  build:
-    name: Build release
-
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        build: [linux, windows]
-        include:
-          - build: linux
-            os: ubuntu-latest
-            rust: stable-i686
-          - build: windows
-            os: windows-latest
-            rust: stable-i686
+  build-linux:
+    name: Build release (Linux x86)
+    runs-on: ubuntu-latest
 
     steps:
     - uses: actions/checkout@v4
 
-    - name: Build (Linux in ubuntu:20.04 container)
-      if: matrix.build == 'linux'
+    - name: Build in ubuntu:20.04 container
       run: |
         docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace ubuntu:20.04 bash -euo pipefail -c '
           export DEBIAN_FRONTEND=noninteractive
@@ -43,30 +30,41 @@ jobs:
           chmod -R a+rX target/i686-unknown-linux-gnu/release
         '
 
-    - name: Install Rust (rustup)
-      if: matrix.build == 'windows'
-      run: rustup update ${{ matrix.rust }} --no-self-update && rustup default ${{ matrix.rust }}
-      shell: bash
-
-    - name: Build (Windows)
-      if: matrix.build == 'windows'
-      run: cargo build --verbose --release
-
-    - name: Create artifact directory
-      run: mkdir artifacts
-
-    - name: Create archive for Linux
-      run: 7z a -ttar -so -an ./target/i686-unknown-linux-gnu/release/lib${{ env.RELEASE_BIN }}.so ${{ env.RELEASE_ADDS }} | 7z a -si ./artifacts/${{ env.RELEASE_BIN }}-linux-x86.tar.gz
-      if: matrix.build == 'linux'
-
-    - name: Create archive for Windows
-      run: 7z a -tzip ./artifacts/${{ env.RELEASE_BIN }}-windows-x86.zip ./target/release/${{ env.RELEASE_BIN }}.dll ${{ env.RELEASE_ADDS }}
-      if: matrix.build == 'windows'
+    - name: Create archive
+      run: |
+        mkdir -p artifacts
+        7z a -ttar -so -an ./target/i686-unknown-linux-gnu/release/lib${{ env.RELEASE_BIN }}.so ${{ env.RELEASE_ADDS }} | 7z a -si ./artifacts/${{ env.RELEASE_BIN }}-linux-x86.tar.gz
 
     - uses: actions/upload-artifact@v4
       name: Upload archive
       with:
-        name: ${{ runner.os }}
+        name: Linux
         path: artifacts/
-        
-        
+
+  build-windows:
+    name: Build release (Windows x86)
+    runs-on: windows-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Rust (i686-pc-windows-msvc)
+      uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: stable
+        targets: i686-pc-windows-msvc
+
+    - name: Build
+      run: cargo build --verbose --release --target i686-pc-windows-msvc
+
+    - name: Create archive
+      run: |
+        mkdir -p artifacts
+        7z a -tzip ./artifacts/${{ env.RELEASE_BIN }}-windows-x86.zip ./target/i686-pc-windows-msvc/release/${{ env.RELEASE_BIN }}.dll ${{ env.RELEASE_ADDS }}
+      shell: bash
+
+    - uses: actions/upload-artifact@v4
+      name: Upload archive
+      with:
+        name: Windows
+        path: artifacts/
